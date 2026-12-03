@@ -124,7 +124,7 @@ export class ProductsMcpTools {
         description:
           "Change a product both in its partner's KeyCRM and in the shop (by shop product id or alias). " +
           "price sets the CRM product price, the price of every CRM variant (size) and the shop price; " +
-          "the shop discount is kept, so the shop sale price follows it. " +
+          "the shop discount is kept, so the shop sale price follows it (a UAH discount stays the same amount, its % is recalculated). " +
           "images replaces the whole photo set in both places, in the given order.",
         inputSchema: {
           id: z.string().optional().describe("Shop product id"),
@@ -202,6 +202,7 @@ export class ProductsMcpTools {
                 name: shopProduct.name,
                 price: shopProduct.price,
                 discount: shopProduct.discount,
+                discountAmount: shopProduct.discountAmount,
                 images: shopProduct.images.length,
               },
             };
@@ -254,7 +255,8 @@ export class ProductsMcpTools {
         inputSchema: {
           data: dtoPayload(
             `name, description, alias (string), price (number), categoryId (string), quantity (number), ` +
-              `images: ${productImageFields}[], discount (0-100), top (boolean), isCreateOnCrm (boolean), ` +
+              `images: ${productImageFields}[], discount (% 0-100) or discountAmount (UAH per unit, sale price = price - discountAmount), ` +
+              `top (boolean), isCreateOnCrm (boolean), ` +
               `productSizes?: ${productSizeFields}[]`,
           ),
         },
@@ -273,11 +275,14 @@ export class ProductsMcpTools {
       {
         description:
           "Partially update a product, including hiding it from the shop (hidden: true) or showing it again (hidden: false). " +
-          "Images/sizes with an id are updated, without id are created.",
+          "Images/sizes with an id are updated, without id are created. " +
+          "Discount: pass discount (%) or discountAmount (UAH per unit, the sale price becomes exactly price - discountAmount; " +
+          "the shop still gets the % calculated from it). discountAmount: null or setting discount (%) switches back to a % discount; " +
+          "changing price keeps a UAH discount amount and recalculates its %.",
         inputSchema: {
           id: z.string().describe("Product id"),
           data: dtoPayload(
-            `all optional: name, description, alias, price, categoryId, quantity, discount, top, isNovelty, hidden (boolean), ` +
+            `all optional: name, description, alias, price, categoryId, quantity, discount (%), discountAmount (UAH | null), top, isNovelty, hidden (boolean), ` +
               `images: (${productImageFields} + id?)[], productSizes: (${productSizeFields} + id?)[], ` +
               `variantGroupId, groupId, colorId (cuid | null)`,
           ),

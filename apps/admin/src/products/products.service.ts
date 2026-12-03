@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   HttpException,
   Injectable,
@@ -7,7 +8,13 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { UpdateProductDto } from "./dto/update-product.dto";
-import { Prisma, Product, User, PrismaService } from "@libs/prisma-client";
+import {
+  Prisma,
+  Product,
+  User,
+  PrismaService,
+  discountPercentFromAmount,
+} from "@libs/prisma-client";
 import { CreateProductDto } from "./dto/create-product.dto";
 import { CategoriesService } from "../categories/categories.service";
 import { HttpService } from "@nestjs/axios";
@@ -219,11 +226,15 @@ export class ProductsService {
   }): Promise<ProductDto> {
     const existingProduct = await this.prisma.product.findUnique({
       where: params.where,
-      select: { id: true },
+      select: { id: true, price: true, discountAmount: true },
     });
     if (!existingProduct) {
       throw new NotFoundException(ErrorModel.PRODUCT_DOES_NOT_EXIST);
     }
+    const discountData = this.resolveDiscountUpdate(
+      existingProduct,
+      params.data,
+    );
 
     const isCategoryExist = await this.categoryService.isExist({
       id: params.data.categoryId || "",
@@ -251,10 +262,15 @@ export class ProductsService {
           productSizes,
           groupId,
           variantGroupId,
+          // eslint-disable-next-line @typescript-eslint/no-unused-vars
+          discount,
+          // eslint-disable-next-line @typescript-eslint/no-unused-vars
+          discountAmount,
           ...rawProductData
         } = params.data;
         const productData = {
           ...rawProductData,
+          ...discountData,
           variantGroupId: variantGroupId ?? groupId,
         };
         if (images) {
@@ -329,14 +345,88 @@ export class ProductsService {
     }
   }
 
+  /**
+   * Знижку можна задати у відсотках (discount) або в гривнях (discountAmount).
+   * Вітрина читає лише відсоток, тому для знижки в гривнях він обчислюється з неї,
+   * а сама сума зберігається, щоб відсоток перераховувався при зміні ціни.
+   */
+  private resolveDiscountUpdate(
+    existing: { price: number; discountAmount: number | null },
+    data: {
+      price?: number;
+      discount?: number;
+      discountAmount?: number | null;
+    },
+  ): { discount?: number; discountAmount?: number | null } {
+    const price = data.price ?? existing.price;
+
+    if (data.discountAmount) {
+      if (data.discount) {
+        throw new BadRequestException(
+          "Pass either discount (%) or discountAmount (UAH), not both",
+        );
+      }
+      this.assertDiscountAmount(price, data.discountAmount);
+      return {
+        discountAmount: data.discountAmount,
+        discount: discountPercentFromAmount(price, data.discountAmount),
+      };
+    }
+
+    // discountAmount: null або 0 — повертаємось до знижки у відсотках
+    if (data.discountAmount !== undefined) {
+      return { discountAmount: null, discount: data.discount ?? 0 };
+    }
+
+    if (data.discount !== undefined) {
+      return { discountAmount: null, discount: data.discount };
+    }
+
+    // Змінилась ціна товару зі знижкою в гривнях — сума знижки та сама,
+    // перераховуємо відсоток
+    if (data.price !== undefined && existing.discountAmount) {
+      this.assertDiscountAmount(price, existing.discountAmount);
+      return {
+        discount: discountPercentFromAmount(price, existing.discountAmount),
+      };
+    }
+
+    return {};
+  }
+
+  private assertDiscountAmount(price: number, discountAmount: number): void {
+    if (discountAmount >= price) {
+      throw new BadRequestException(
+        `discountAmount (${discountAmount}) must be less than price (${price})`,
+      );
+    }
+  }
+
   async create(params: {
     data: CreateProductDto;
     user: User;
   }): Promise<
     Omit<ProductDto, "_count" | "category" | "images" | "productSizes">
   > {
-    const { categoryId, images, productSizes, isCreateOnCrm, ...productData } =
-      params.data;
+    const {
+      categoryId,
+      images,
+      productSizes,
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      isCreateOnCrm,
+      discount,
+      discountAmount,
+      ...restProductData
+    } = params.data;
+    const discountData = this.resolveDiscountUpdate(
+      { price: restProductData.price, discountAmount: null },
+      { discount: discount ?? 0, discountAmount },
+    );
+    const productData = {
+      ...restProductData,
+      discount: discountData.discount ?? 0,
+      discountAmount: discountData.discountAmount ?? null,
+    };
     const isCategoryExist = await this.categoryService.isExist({
       id: categoryId,
     });

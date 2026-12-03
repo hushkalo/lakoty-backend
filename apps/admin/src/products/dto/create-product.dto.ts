@@ -127,15 +127,32 @@ export class CreateProductDto {
   images: CreateProductImage[];
 
   @ApiProperty({
-    description: "Discount percentage for the product",
+    description:
+      "Discount percentage for the product. Ignored when discountAmount is set (the percentage is then calculated from it)",
     example: 10,
+    required: false,
+    default: 0,
     minimum: 0,
     maximum: 100,
   })
+  @IsOptional()
   @IsNumber()
   @Min(0)
   @Max(100)
-  discount: number;
+  discount?: number;
+
+  @ApiProperty({
+    description:
+      "Fixed discount in UAH per unit (instead of discount %). The sale price is exactly price - discountAmount",
+    example: 1100,
+    required: false,
+    nullable: true,
+    minimum: 0,
+  })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  discountAmount?: number | null;
 
   @ApiProperty({
     description: "Flag indicating if this is a featured/top product",

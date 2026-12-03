@@ -127,6 +127,21 @@ export class UpdateProductDto {
   discount: number;
 
   @ApiProperty({
+    description:
+      "Fixed discount in UAH per unit (instead of discount %): the sale price becomes exactly price - discountAmount " +
+      "and discount (%) is calculated from it. null switches back to a percentage discount. " +
+      "Setting discount (%) without discountAmount also clears it",
+    example: 1100,
+    required: false,
+    nullable: true,
+    minimum: 0,
+  })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  discountAmount?: number | null;
+
+  @ApiProperty({
     description: "Flag indicating if this is a featured/top product",
     example: true,
     required: false,

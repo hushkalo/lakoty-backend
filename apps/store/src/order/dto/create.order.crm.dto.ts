@@ -40,7 +40,8 @@ export class ShippingDto {
 export class ProductDto {
   sku: string;
   price: number;
-  discount_percent: number;
+  /** Знижка на одиницю товару в гривнях */
+  discount_amount: number | null;
   quantity: number;
   unit_type: string;
   name: string;

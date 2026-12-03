@@ -5,6 +5,7 @@ import { PartnerService } from "./partner.service";
 import { PartnerDto } from "./dto/partner.dto";
 import { ProductsService } from "../products/products.service";
 import { ProductDto } from "../products/dto/product.dto";
+import { discountPercentFromAmount } from "@libs/prisma-client";
 
 interface UpdateProductChunkJob {
   partner: PartnerDto;
@@ -52,9 +53,12 @@ export class PartnerProcessor extends WorkerHost {
           ? Number(crmDiscountInAmount.value)
           : 0;
 
-        const discountInPercent = crmDiscountInAmount
-          ? Number(((discountAmount / price) * 100).toFixed(2))
-          : 0;
+        // Відсоток без округлення: інакше ціна зі знижкою на вітрині
+        // відрізняється від заданої в CRM (2599.99 замість 2600)
+        const discountInPercent = discountPercentFromAmount(
+          price,
+          discountAmount,
+        );
 
         await this.productsService.update(product.id, {
           name: crmProduct.name,
@@ -62,6 +66,8 @@ export class PartnerProcessor extends WorkerHost {
           description: crmProduct.description,
           quantity: crmProduct.quantity,
           discount: discountInPercent,
+          discountAmount:
+            discountInPercent > 0 && discountAmount > 0 ? discountAmount : null,
           hidden: crmProduct.quantity === 0 ? true : crmProduct.is_archived,
         });
 

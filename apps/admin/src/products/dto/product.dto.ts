@@ -173,6 +173,13 @@ export class ProductDto {
   @ApiProperty({ description: "Discount percentage", example: 10 })
   discount: number;
 
+  @ApiProperty({
+    description: "Fixed discount in UAH per unit; null when set in percent",
+    example: 1100,
+    nullable: true,
+  })
+  discountAmount: number | null;
+
   @ApiProperty({ description: "Whether product is featured", example: true })
   top: boolean;
 

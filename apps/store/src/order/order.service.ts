@@ -20,6 +20,8 @@ import {
   Partners,
   readShopSettings,
   type ShopSettingsValues,
+  discountedUnitPrice,
+  unitDiscountAmount,
 } from "@libs/prisma-client";
 import { EnvironmentVariablesForStore } from "@shared/configuration";
 import { ConfigService } from "@nestjs/config";
@@ -142,9 +144,7 @@ export class OrderService {
   ): number {
     return items.reduce(
       (acc, item) =>
-        acc +
-        Math.round(item.price - (item.price * item.discount) / 100) *
-          item.quantity,
+        acc + discountedUnitPrice(item.price, item.discount) * item.quantity,
       0,
     );
   }
@@ -297,7 +297,7 @@ export class OrderService {
     const basketOrder = isFullPrepay
       ? data.orderProducts.map((item) => {
           const priceWithDiscount =
-            Math.round(item.price - (item.price * item.discount) / 100) * 100;
+            discountedUnitPrice(item.price, item.discount) * 100;
           return {
             name: `${item.name} (${item.size?.name || "base"})`,
             qty: item.quantity,
@@ -1014,10 +1014,16 @@ export class OrderService {
         recipient_phone: data.phoneNumber,
         warehouse_ref: data.warehouseRef,
       },
+      // Знижку передаємо сумою в гривнях на одиницю, а не відсотком: KeyCRM
+      // округлює дробовий відсоток і показує іншу ціну (2599.99 замість 2600).
+      // Сума — рівно та, що врахована в оплаті Monobank і на вітрині.
       products: products.map((item) => ({
         sku: item?.size?.sku ? item.size.sku : item.sku,
         price: item.price,
-        discount_percent: item.discount,
+        discount_amount:
+          unitDiscountAmount(item.price, item.discount) > 0
+            ? unitDiscountAmount(item.price, item.discount)
+            : null,
         quantity: item.quantity,
         unit_type: "од.",
         name: item.name,
