@@ -1,5 +1,6 @@
 export * from "./lib/prisma.module";
 export * from "./lib/prisma.service";
+export * from "./lib/shop-settings";
 export {
   PrismaClient,
   Prisma,
@@ -16,4 +17,5 @@ export {
   Brands,
   Partners,
   Checkout,
+  ShopSettings,
 } from "./generated/client";

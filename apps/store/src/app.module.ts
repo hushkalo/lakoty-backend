@@ -10,6 +10,7 @@ import {
   EnvironmentVariablesForStore,
 } from "@shared/configuration";
 import { OrderModule } from "./order/order.module";
+import { SettingsModule } from "./settings/settings.module";
 import { NovaPostModule } from "./nova-post/nova-post.module";
 import { CourseModule } from "./course/course.module";
 import { RedisModule } from "./redis/redis.module";
@@ -25,6 +26,7 @@ import { BullModule } from "@nestjs/bullmq";
     PrismaModule,
     ProductsModule,
     OrderModule,
+    SettingsModule,
     NovaPostModule,
     CourseModule,
     ConfigModule.forRoot({

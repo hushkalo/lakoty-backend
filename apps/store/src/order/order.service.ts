@@ -13,7 +13,14 @@ import {
   MyOrdersDto,
   RetryOrderResponseDto,
 } from "./dto/responses.dto";
-import { Checkout, Prisma, PrismaService, Partners } from "@libs/prisma-client";
+import {
+  Checkout,
+  Prisma,
+  PrismaService,
+  Partners,
+  readShopSettings,
+  type ShopSettingsValues,
+} from "@libs/prisma-client";
 import { EnvironmentVariablesForStore } from "@shared/configuration";
 import { ConfigService } from "@nestjs/config";
 import { OrderCallbackCreateDto } from "./dto/order.callback.dto";
@@ -34,8 +41,6 @@ import {
 } from "./dto/partner-types.dto";
 import { MarketingDto } from "../dto/marketing.dto";
 
-/** Мінімальна передоплата для замовлення з оплатою при отриманні, грн */
-export const MIN_PREPAYMENT_UAH = 200;
 const UAH_CURRENCY_CODE = 980;
 const INVOICE_VALIDITY_SECONDS = 36000;
 const INVOICE_CUSTOMER_EMAILS = ["ushkalo.herman@gmail.com"];
@@ -144,16 +149,21 @@ export class OrderService {
     );
   }
 
-  // Повна оплата — сплачується вся сума; оплата при отриманні — обов'язкова
-  // передоплата MIN_PREPAYMENT_UAH (або вся сума, якщо замовлення дешевше).
+  // Повна оплата — сплачується вся сума. Оплата при отриманні — мінімальна
+  // передоплата з налаштувань магазину (або вся сума, якщо замовлення дешевше);
+  // якщо обов'язкову передоплату вимкнено в налаштуваннях — 0.
   private calculatePrepaidAmount(
     paymentType: PaymentType | string,
     totalAmount: number,
+    settings: ShopSettingsValues,
   ): number {
     if (paymentType === PaymentType.PREPAY) {
       return totalAmount;
     }
-    return Math.min(MIN_PREPAYMENT_UAH, totalAmount);
+    if (!settings.prepaymentRequired) {
+      return 0;
+    }
+    return Math.min(settings.minPrepaymentAmount, totalAmount);
   }
 
   /**
@@ -168,12 +178,14 @@ export class OrderService {
   }): Promise<CreateOrderResponseDto> {
     const { data, sessionId } = params;
 
+    const settings = await readShopSettings(this.prisma);
     const totalAmount = this.calculateTotal(data.orderProducts);
     const prepaidAmount = this.calculatePrepaidAmount(
       data.paymentType,
       totalAmount,
+      settings,
     );
-    if (prepaidAmount <= 0) {
+    if (data.paymentType === PaymentType.PREPAY && prepaidAmount <= 0) {
       throw new BadRequestException(ErrorModel.INTERNAL_SERVER_ERROR);
     }
 
@@ -184,6 +196,16 @@ export class OrderService {
         data.orderProducts,
       );
       this.groupProductsByPartner(productsWithPartners, data.orderProducts);
+
+      // Передоплату вимкнено — оплата при отриманні без онлайн-оплати:
+      // замовлення створюється в CRM одразу, як до впровадження передоплати.
+      if (prepaidAmount === 0) {
+        return await this.createOrderWithoutPayment(
+          data,
+          sessionId,
+          totalAmount,
+        );
+      }
 
       const checkout = await this.prisma.checkout.create({
         data: {
@@ -214,6 +236,56 @@ export class OrderService {
 
       throw new InternalServerErrorException(ErrorModel.INTERNAL_SERVER_ERROR);
     }
+  }
+
+  /**
+   * Оплата при отриманні без передоплати (передоплату вимкнено в налаштуваннях).
+   * Використовує той самий шлях створення, що й оплачені спроби, але одразу
+   * і синхронно: якщо CRM недоступна, покупець отримає помилку, а спроба
+   * позначається як failure (крон її не повторює, щоб не було дублів).
+   */
+  private async createOrderWithoutPayment(
+    data: CreateOrderDto,
+    sessionId: string,
+    totalAmount: number,
+  ): Promise<CreateOrderResponseDto> {
+    const checkout = await this.prisma.checkout.create({
+      data: {
+        sessionId: sessionId || null,
+        paymentType: data.paymentType,
+        totalAmount,
+        prepaidAmount: 0,
+        payload: JSON.parse(JSON.stringify(data)) as Prisma.InputJsonValue,
+        // Одразу «creating», щоб крон не підхопив спробу паралельно
+        status: "creating",
+      },
+    });
+
+    try {
+      await this.createOrderFromCheckout(checkout);
+    } catch (e) {
+      const message = this.describeError(e);
+      this.logger.error(
+        `Failed to create cash-on-delivery order for checkout ${checkout.id}: ${message}`,
+      );
+      await this.prisma.checkout.update({
+        where: { id: checkout.id },
+        data: { status: "failure", errorMessage: message?.slice(0, 1000) },
+      });
+      throw e;
+    }
+
+    const completed = await this.prisma.checkout.findUniqueOrThrow({
+      where: { id: checkout.id },
+    });
+
+    return {
+      message: "Order created successfully.",
+      checkoutId: completed.id,
+      orderId: completed.orderId ?? undefined,
+      prepaidAmount: 0,
+      totalAmount,
+    };
   }
 
   private async createCheckoutInvoice(
@@ -421,10 +493,7 @@ export class OrderService {
     try {
       await this.createOrderFromCheckout(checkout);
     } catch (e) {
-      const message =
-        (e as { response?: { data?: unknown } })?.response?.data !== undefined
-          ? JSON.stringify((e as { response: { data: unknown } }).response.data)
-          : (e as Error).message;
+      const message = this.describeError(e);
       this.logger.error(
         `Failed to create order for paid checkout ${checkoutId}: ${message}`,
       );
@@ -434,6 +503,13 @@ export class OrderService {
         data: { status: "paid", errorMessage: message?.slice(0, 1000) },
       });
     }
+  }
+
+  private describeError(e: unknown): string {
+    return (e as { response?: { data?: unknown } })?.response?.data !==
+      undefined
+      ? JSON.stringify((e as { response: { data: unknown } }).response.data)
+      : (e as Error).message;
   }
 
   private async createOrderFromCheckout(checkout: Checkout): Promise<void> {
@@ -470,9 +546,12 @@ export class OrderService {
           keyCrmOrderId: mainCrmOrderId,
           additionalKeyCrmIds: additionalCrmOrderIds.map(String),
           status: "created",
-          paymentStatus: "success",
+          // prepaidAmount = 0 — оплата при отриманні без передоплати
+          // (вимкнено в налаштуваннях): нічого не сплачено онлайн
+          paymentStatus: checkout.prepaidAmount > 0 ? "success" : "no_paid",
           invoiceId: checkout.invoiceId,
-          prepaidAmount: checkout.prepaidAmount,
+          prepaidAmount:
+            checkout.prepaidAmount > 0 ? checkout.prepaidAmount : null,
           city: data.city,
           warehouseAddress: data.warehouseAddress,
           warehouseNumber: data.warehouseNumber,
@@ -898,7 +977,9 @@ export class OrderService {
     const messagePayment =
       data.paymentType === PaymentType.PREPAY
         ? `Тип оплати: Повна оплата онлайн (сплачено ${payment.prepaidAmount} грн)`
-        : `Тип оплати: Передоплата ${payment.prepaidAmount} грн онлайн (сплачено), решта ${restAmount} грн — при отриманні`;
+        : payment.prepaidAmount > 0
+          ? `Тип оплати: Передоплата ${payment.prepaidAmount} грн онлайн (сплачено), решта ${restAmount} грн — при отриманні`
+          : "Тип оплати: Оплата при отриманні (без передоплати)";
     const messageCall = data.callCustomer
       ? "Телефонувати клієнту"
       : "Не телефонувати клієнту";

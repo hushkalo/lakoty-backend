@@ -16,6 +16,7 @@ import { McpApiKeyGuard, type McpRequest } from "./mcp-api-key.guard";
 import { ProductsMcpTools } from "./tools/products.tools";
 import { CategoriesMcpTools } from "./tools/categories.tools";
 import { PartnersMcpTools } from "./tools/partners.tools";
+import { SettingsMcpTools } from "./tools/settings.tools";
 
 /**
  * Stateless MCP endpoint (Streamable HTTP transport).
@@ -29,6 +30,7 @@ export class McpController {
     private readonly productsTools: ProductsMcpTools,
     private readonly categoriesTools: CategoriesMcpTools,
     private readonly partnersTools: PartnersMcpTools,
+    private readonly settingsTools: SettingsMcpTools,
   ) {}
 
   @Post()
@@ -37,6 +39,7 @@ export class McpController {
     this.productsTools.register(server, req.mcpUserId);
     this.categoriesTools.register(server, req.mcpUserId);
     this.partnersTools.register(server);
+    this.settingsTools.register(server);
 
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,

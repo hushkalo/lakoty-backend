@@ -11,9 +11,10 @@ export class CreateOrderResponseDto {
   @ApiProperty({
     example: "https://example.com/payment-page",
     description:
-      "Monobank payment page. The order is created only after the payment is confirmed.",
+      "Monobank payment page; the order is created only after the payment is confirmed. Absent for cash on delivery when the prepayment is turned off — the order is then created right away (orderId).",
+    required: false,
   })
-  paymentPageUrl: string;
+  paymentPageUrl?: string;
 
   @ApiProperty({
     example: "clhlw1mlq0000ksvm3gfy3eur",
@@ -34,7 +35,7 @@ export class CreateOrderResponseDto {
   @ApiProperty({
     example: "qwertyqweqwe",
     description:
-      "Deprecated: the order does not exist until payment is confirmed",
+      "Created order id — only for cash on delivery without prepayment",
     required: false,
   })
   orderId?: string;

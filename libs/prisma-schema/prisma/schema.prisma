@@ -249,3 +249,15 @@ model Checkout {
 
   @@index([status])
 }
+
+// Настройки магазина (одна запись с id "default"). Меняются через MCP админки
+// без редеплоя; если записи нет, действуют значения по умолчанию.
+model ShopSettings {
+  id                  String   @id @default("default")
+  // Обязательная онлайн-предоплата для «оплаты при получении»
+  prepaymentRequired  Boolean  @default(true)
+  // Минимальная сумма предоплаты, грн (если заказ дешевле — вся сумма)
+  minPrepaymentAmount Int      @default(200)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+}

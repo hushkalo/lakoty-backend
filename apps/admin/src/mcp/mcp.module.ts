@@ -14,6 +14,7 @@ import { McpOAuthService } from "./oauth/mcp-oauth.service";
 import { ProductsMcpTools } from "./tools/products.tools";
 import { CategoriesMcpTools } from "./tools/categories.tools";
 import { PartnersMcpTools } from "./tools/partners.tools";
+import { SettingsMcpTools } from "./tools/settings.tools";
 
 @Module({
   imports: [
@@ -34,6 +35,7 @@ import { PartnersMcpTools } from "./tools/partners.tools";
     ProductsMcpTools,
     CategoriesMcpTools,
     PartnersMcpTools,
+    SettingsMcpTools,
   ],
   exports: [McpOAuthService],
 })
