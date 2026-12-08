@@ -84,10 +84,6 @@ export class OrderService {
     private readonly redis: RedisService,
   ) {}
 
-  private getKey(sessionId: string) {
-    return `orders:${sessionId}`;
-  }
-
   // UTM метки не отдаём наружу — заказ можно получить по id без авторизации
   private readonly omitMarketingColumns = {
     utmSource: true,
@@ -538,7 +534,7 @@ export class OrderService {
     // Основне замовлення — перше (партнер першого товару), як і раніше
     const [mainCrmOrderId, ...additionalCrmOrderIds] = crmOrderIds;
 
-    const newOrder = await this.prisma.$transaction(async (tx) => {
+    await this.prisma.$transaction(async (tx) => {
       const order = await tx.order.create({
         data: {
           firstName: data.firstName,
@@ -586,19 +582,9 @@ export class OrderService {
     if (checkout.sessionId) {
       try {
         await this.basketService.clearBasket(checkout.sessionId);
-        const session = await this.redis.get<string>(
-          this.getKey(checkout.sessionId),
-        );
-        if (!session) {
-          await this.redis.set<string>(
-            this.getKey(checkout.sessionId),
-            newOrder.phoneNumber,
-            60 * 60 * 24,
-          );
-        }
       } catch (e) {
         this.logger.warn(
-          `Could not update session ${checkout.sessionId}: ${(e as Error).message}`,
+          `Could not clear basket for session ${checkout.sessionId}: ${(e as Error).message}`,
         );
       }
     }
@@ -1597,107 +1583,21 @@ export class OrderService {
     return "OK";
   }
 
-  async getMyOrders(params: {
-    sessionId: string;
-    phoneNumber?: string;
-    take: number;
-    skip: number;
-  }): Promise<MyOrdersDto> {
-    const { sessionId, take, skip, phoneNumber } = params;
-    const timeExpired = 60 * 60 * 24;
-    const userSession = await this.redis.get<string>(this.getKey(sessionId));
-    const userSessionData = await this.redis.get<MyOrdersDto>(
-      `${this.getKey(sessionId)}?take=${take}&skip=${skip}`,
-    );
-
-    if (userSessionData) {
-      return userSessionData;
-    }
-
-    if (!userSession && !phoneNumber) {
-      return {
-        countArrived: 0,
-        countOnRoad: 0,
-        orders: [],
-        total: 0,
-        to: 0,
-      };
-    }
-
-    if (!userSession && phoneNumber) {
-      const orders = await this.findAll({
-        take,
-        skip,
-        where: {
-          phoneNumber,
-        },
-      });
-
-      const total = await this.count({ where: { phoneNumber: phoneNumber } });
-
-      const countArrived = await this.count({
-        where: { phoneNumber: phoneNumber, status: "arrived" },
-      });
-
-      const countOnRoad = await this.count({
-        where: { phoneNumber: phoneNumber, status: "on_road" },
-      });
-
-      const result = {
-        countArrived,
-        countOnRoad,
-        orders,
-        total,
-        to: orders.length,
-      };
-      if (total !== 0) {
-        await this.redis.set<string>(
-          this.getKey(sessionId),
-          phoneNumber,
-          timeExpired,
-        );
-        await this.redis.set<MyOrdersDto>(
-          `${this.getKey(sessionId)}?take=${take}&skip=${skip}`,
-          result,
-          60,
-        );
-      }
-
-      return result;
-    }
-
-    const orders = await this.findAll({
-      take,
-      skip,
-      where: {
-        phoneNumber: userSession,
-      },
-    });
-
-    const total = await this.count({ where: { phoneNumber: userSession } });
-
-    const countArrived = await this.count({
-      where: { phoneNumber: userSession, status: "arrived" },
-    });
-
-    const countOnRoad = await this.count({
-      where: { phoneNumber: userSession, status: "on_road" },
-    });
-
-    const result = {
-      countArrived,
-      countOnRoad,
+  async getMyOrders(ids: string[]): Promise<MyOrdersDto> {
+    const orders =
+      ids.length === 0
+        ? []
+        : await this.findAll({
+            take: ids.length,
+            skip: 0,
+            where: { id: { in: ids }, isDeleted: false },
+          });
+    return {
       orders,
-      total,
+      total: orders.length,
+      countArrived: orders.filter((order) => order.status === "arrived").length,
+      countOnRoad: orders.filter((order) => order.status === "on_road").length,
       to: orders.length,
     };
-
-    await this.redis.set<MyOrdersDto>(
-      `${this.getKey(sessionId)}?take=${take}&skip=${skip}`,
-      result,
-      60,
-    );
-
-    return result;
   }
 }

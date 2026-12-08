@@ -32,6 +32,8 @@ import { CreateOrderDto } from "./dto/create-order.dto";
 import { OrderCallbackCreateDto } from "./dto/order.callback.dto";
 import { CallbackRequestBodyDto } from "./dto/callback.dto";
 
+const MAX_MY_ORDERS = 50;
+
 @ApiTags("Orders")
 @Controller("orders")
 export class OrderController {
@@ -252,37 +254,17 @@ export class OrderController {
   }
 
   @ApiOperation({
-    summary: "Get orders by phone number with pagination",
+    summary: "Get the orders this browser has saved, by their ids",
   })
   @ApiQuery({
-    name: "phoneNumber",
+    name: "ids",
     required: false,
-    description: "Phone number to search orders for",
-    example: "+380501234567",
-  })
-  @ApiQuery({
-    name: "sessionId",
-    required: true,
-    description: "Session id",
-    example: "+380501234567",
-  })
-  @ApiQuery({
-    name: "take",
-    required: true,
-    type: Number,
-    description: "Number of orders to take (default: 10)",
-    example: 10,
-  })
-  @ApiQuery({
-    name: "skip",
-    required: true,
-    type: Number,
-    description: "Number of orders to skip for pagination (default: 0)",
-    example: 0,
+    description: "Comma-separated order ids saved in the browser (up to 50)",
+    example: "cmabc123def456ghi789jkl0,cmxyz987wvu654tsr321qpo0",
   })
   @ApiResponse({
     status: 200,
-    description: "List of orders for the specified phone number",
+    description: "The saved orders that still exist",
     type: MyOrdersDto,
   })
   @ApiInternalServerErrorResponse({
@@ -291,27 +273,22 @@ export class OrderController {
     example: ErrorModel.INTERNAL_SERVER_ERROR,
   })
   @Get("my-orders")
-  async getMyOrders(
-    @Query("sessionId") sessionId: string,
-    @Query("take") take: string,
-    @Query("skip") skip: string,
-    @Query("phoneNumber") phoneNumber?: string,
-  ): Promise<MyOrdersDto> {
-    // Query values can be objects (extended query parser): accept only plain
-    // strings, a real phone number and a bounded page size.
-    if (
-      typeof sessionId !== "string" ||
-      (phoneNumber !== undefined &&
-        (typeof phoneNumber !== "string" || !/^\+380\d{9}$/.test(phoneNumber)))
-    ) {
-      throw new BadRequestException("Invalid sessionId or phoneNumber");
+  async getMyOrders(@Query("ids") ids?: string): Promise<MyOrdersDto> {
+    // There is no lookup by phone number: anyone who knows a number could read
+    // other people's names and addresses. The browser keeps the ids of its own
+    // orders and asks for exactly those.
+    if (ids !== undefined && typeof ids !== "string") {
+      throw new BadRequestException("Invalid ids");
     }
-    return this.orderService.getMyOrders({
-      phoneNumber,
-      sessionId,
-      take: Math.min(Math.max(Number(take) || 10, 1), 50),
-      skip: Math.max(Number(skip) || 0, 0),
-    });
+    const orderIds = [
+      ...new Set(
+        (ids ?? "")
+          .split(",")
+          .map((id) => id.trim())
+          .filter((id) => /^[a-z0-9]{20,40}$/i.test(id)),
+      ),
+    ].slice(0, MAX_MY_ORDERS);
+    return this.orderService.getMyOrders(orderIds);
   }
 
   @Post("callback/change-status")

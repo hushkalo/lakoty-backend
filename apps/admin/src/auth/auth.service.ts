@@ -3,7 +3,6 @@ import {
   Injectable,
   InternalServerErrorException,
   Logger,
-  NotFoundException,
   UnauthorizedException,
 } from "@nestjs/common";
 import { LoginDto, RegisterDto } from "./dto/create-auth.dto";
@@ -153,7 +152,9 @@ export class AuthService {
         `${ErrorModel.USER_DOES_NOT_EXIST.message} - ${data.email}`,
         this.SERVICE,
       );
-      throw new NotFoundException(ErrorModel.USER_DOES_NOT_EXIST);
+      // Same answer as a wrong password, so the endpoint does not reveal
+      // which emails have an admin account.
+      throw new UnauthorizedException(ErrorModel.USER_INVALID_CREDENTIALS);
     }
     const { password, ...userData } = user;
     const isPasswordMatch = await comparePassword({

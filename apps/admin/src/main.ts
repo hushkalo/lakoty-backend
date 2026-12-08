@@ -9,6 +9,7 @@ import { instance } from "@shared/logger";
 import { ConfigService } from "@nestjs/config";
 import { EnvironmentVariablesForAdmin } from "@shared/configuration";
 import { McpOAuthService } from "./mcp/oauth/mcp-oauth.service";
+import { rateLimit } from "express-rate-limit";
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -59,6 +60,26 @@ async function bootstrap() {
     });
   }
   app.use(json({ limit: configService.get("BODY_LIMIT") || "1mb" }));
+  // Brute-force guard for the admin login: 10 failed attempts per IP in 15 minutes.
+  // Successful sign-ins do not count, so a real admin is not locked out.
+  app.use(
+    "/api/admin/auth/sign-in",
+    rateLimit({
+      windowMs: 15 * 60 * 1000,
+      limit: 10,
+      skipSuccessfulRequests: true,
+      standardHeaders: "draft-8",
+      legacyHeaders: false,
+      validate: { xForwardedForHeader: false },
+      handler: (_req, res) => {
+        res.status(429).json({
+          statusCode: 429,
+          message: "Too many sign-in attempts, try again in 15 minutes",
+          error_code: "TOO_MANY_REQUESTS",
+        });
+      },
+    }),
+  );
   app.use(cookieParser());
   const mcpOAuth = app.get(McpOAuthService);
   if (mcpOAuth.enabled) {

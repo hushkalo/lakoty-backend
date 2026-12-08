@@ -20,7 +20,6 @@ import {
   ApiBody,
   ApiConflictResponse,
   ApiInternalServerErrorResponse,
-  ApiNotFoundResponse,
   ApiOperation,
   ApiResponse,
   ApiTags,
@@ -51,11 +50,6 @@ export class AuthController {
     description: "Unauthorized - Invalid credentials",
     type: AppError,
     example: ErrorModel.USER_INVALID_CREDENTIALS,
-  })
-  @ApiNotFoundResponse({
-    description: "User not found",
-    type: AppError,
-    example: ErrorModel.USER_DOES_NOT_EXIST,
   })
   @ApiBadRequestResponse({
     description: "Bad request - Validation failed",
