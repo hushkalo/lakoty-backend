@@ -745,9 +745,11 @@ export class OrderService {
     });
     // Нові замовлення (prepaidAmount != null) створюються вже оплаченими —
     // для них повторний рахунок не потрібен
+    // Only unpaid legacy orders: a retry on a paid order would replace its
+    // invoice and hide the real payment from the payment cron.
     if (
       !order ||
-      order.paymentStatus === "canceled" ||
+      !["no_paid", "failure", "retry"].includes(order.paymentStatus) ||
       order.prepaidAmount !== null
     ) {
       return null;
@@ -810,7 +812,10 @@ export class OrderService {
                 alias: true,
                 images: true,
                 partnersId: true,
-                Partner: true,
+                // Only public contacts: the Partner row holds the KeyCRM apiKey.
+                Partner: {
+                  select: { instagram: true, telegram: true, phone: true },
+                },
               },
             },
             ProductSize: true,
@@ -1285,10 +1290,55 @@ export class OrderService {
     return this.legacyOrderCallback(data);
   }
 
-  // Рахунки, виставлені до впровадження передоплати (reference = keyCrmOrderId)
-  private async legacyOrderCallback(data: OrderCallbackCreateDto) {
+  /**
+   * Monobank webhooks are not trusted as they are: anyone can post to the URL.
+   * Re-reads the invoice from the Monobank API and returns the callback with
+   * its real status, amount and reference, or null if the invoice is unknown.
+   */
+  private async verifiedMonobankCallback(
+    body: OrderCallbackCreateDto,
+  ): Promise<OrderCallbackCreateDto | null> {
+    if (typeof body?.invoiceId !== "string" || !body.invoiceId) {
+      return null;
+    }
+    let invoice: MonobankInvoiceStatus;
     try {
-      if (!/^\d+$/.test(String(data?.reference ?? ""))) {
+      invoice = await this.getMonobankInvoiceStatus(body.invoiceId);
+    } catch (e) {
+      const status = (e as { response?: { status?: number } }).response?.status;
+      if (status && status >= 400 && status < 500) {
+        this.logger.warn(
+          `Monobank does not know invoice ${body.invoiceId}, callback ignored`,
+        );
+        return null;
+      }
+      throw e;
+    }
+    if (String(invoice.reference) !== String(body.reference)) {
+      this.logger.warn(
+        `Monobank invoice ${invoice.invoiceId} reference ${invoice.reference} does not match callback reference ${body.reference}`,
+      );
+      return null;
+    }
+    return {
+      ...body,
+      invoiceId: invoice.invoiceId,
+      status: invoice.status,
+      amount: invoice.amount,
+      ccy: invoice.ccy,
+      reference: invoice.reference,
+    };
+  }
+
+  // Рахунки, виставлені до впровадження передоплати (reference = keyCrmOrderId)
+  private async legacyOrderCallback(body: OrderCallbackCreateDto) {
+    try {
+      if (!/^\d+$/.test(String(body?.reference ?? ""))) {
+        return "OK";
+      }
+      // The webhook body is not signed: take status and amount from Monobank.
+      const data = await this.verifiedMonobankCallback(body);
+      if (!data) {
         return "OK";
       }
       console.log("Order callback data:", data);
@@ -1437,10 +1487,32 @@ export class OrderService {
   }
 
   async changeStatusOrder(data: CallbackRequestBodyDto) {
-    const { context } = data;
+    const crmOrderId = Number(data?.context?.id);
+    if (!Number.isInteger(crmOrderId) || crmOrderId <= 0) {
+      return "OK";
+    }
+    const shopOrder = await this.prisma.order.findUnique({
+      where: { keyCrmOrderId: crmOrderId },
+      select: { id: true },
+    });
+    if (!shopOrder) {
+      return "OK";
+    }
 
     // Получаем партнера для заказа
-    const partner = await this.getPartnerFromCrmOrder(context.id.toString());
+    const partner = await this.getPartnerFromCrmOrder(crmOrderId.toString());
+
+    // The webhook body is not signed: read the real status from KeyCRM.
+    const { data: crmOrder } = await this.httpService.axiosRef.get<{
+      id: number;
+      status_id: number;
+    }>(`order/${crmOrderId}`, {
+      baseURL: partner.apiUrl,
+      headers: {
+        Authorization: `Bearer ${partner.apiKey}`,
+      },
+    });
+    const context = { id: crmOrderId, status_id: crmOrder.status_id };
 
     const statusOrder = await this.httpService.axiosRef.get<{
       data: OrderStatusDto[];
@@ -1561,18 +1633,14 @@ export class OrderService {
         },
       });
 
-      const total = await this.count();
+      const total = await this.count({ where: { phoneNumber: phoneNumber } });
 
       const countArrived = await this.count({
-        where: {
-          status: "arrived",
-        },
+        where: { phoneNumber: phoneNumber, status: "arrived" },
       });
 
       const countOnRoad = await this.count({
-        where: {
-          status: "on_road",
-        },
+        where: { phoneNumber: phoneNumber, status: "on_road" },
       });
 
       const result = {
@@ -1606,18 +1674,14 @@ export class OrderService {
       },
     });
 
-    const total = await this.count();
+    const total = await this.count({ where: { phoneNumber: userSession } });
 
     const countArrived = await this.count({
-      where: {
-        status: "arrived",
-      },
+      where: { phoneNumber: userSession, status: "arrived" },
     });
 
     const countOnRoad = await this.count({
-      where: {
-        status: "on_road",
-      },
+      where: { phoneNumber: userSession, status: "on_road" },
     });
 
     const result = {

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Controller,
   Post,
   Body,
@@ -296,11 +297,20 @@ export class OrderController {
     @Query("skip") skip: string,
     @Query("phoneNumber") phoneNumber?: string,
   ): Promise<MyOrdersDto> {
+    // Query values can be objects (extended query parser): accept only plain
+    // strings, a real phone number and a bounded page size.
+    if (
+      typeof sessionId !== "string" ||
+      (phoneNumber !== undefined &&
+        (typeof phoneNumber !== "string" || !/^\+380\d{9}$/.test(phoneNumber)))
+    ) {
+      throw new BadRequestException("Invalid sessionId or phoneNumber");
+    }
     return this.orderService.getMyOrders({
       phoneNumber,
       sessionId,
-      take: Number(take) || 10,
-      skip: Number(skip) || 0,
+      take: Math.min(Math.max(Number(take) || 10, 1), 50),
+      skip: Math.max(Number(skip) || 0, 0),
     });
   }
 
