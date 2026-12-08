@@ -176,7 +176,13 @@ export class OrderService {
     data: CreateOrderDto;
     sessionId: string;
   }): Promise<CreateOrderResponseDto> {
-    const { data, sessionId } = params;
+    const { sessionId } = params;
+    // Ціни, знижки й розміри беремо лише з бази: значенням із браузера
+    // довіряти не можна (інакше можна замовити товар за 1 грн).
+    const data: CreateOrderDto = {
+      ...params.data,
+      orderProducts: await this.priceOrderProducts(params.data.orderProducts),
+    };
 
     const settings = await readShopSettings(this.prisma);
     const totalAmount = this.calculateTotal(data.orderProducts);
@@ -816,6 +822,86 @@ export class OrderService {
       return null;
     }
     return order;
+  }
+
+  /**
+   * Replaces everything price-related in the ordered items with values from the
+   * database: price, discount, name, alias, SKU and image of the product, and
+   * id, name and SKU of the size. Rejects unknown, hidden or deleted products and sizes
+   * that do not belong to the product or are unavailable.
+   */
+  private async priceOrderProducts(
+    orderProducts: CreateOrderDto["orderProducts"],
+  ): Promise<CreateOrderDto["orderProducts"]> {
+    if (!orderProducts?.length) {
+      throw new BadRequestException("Order has no products");
+    }
+    const products = await this.prisma.product.findMany({
+      where: {
+        id: { in: [...new Set(orderProducts.map((item) => item.productId))] },
+      },
+      include: {
+        productSizes: true,
+        images: { orderBy: { order: "asc" }, take: 1 },
+      },
+    });
+
+    return orderProducts.map((item) => {
+      const product = products.find((p) => p.id === item.productId);
+      if (!product || product.hidden || product.isDeleted) {
+        throw new BadRequestException(
+          `Product ${item.productId} is not available`,
+        );
+      }
+      if (!Number.isInteger(item.quantity) || item.quantity < 1) {
+        throw new BadRequestException(
+          `Invalid quantity for product ${product.id}`,
+        );
+      }
+
+      let size = item.size;
+      if (product.productSizes.length) {
+        const dbSize = item.size?.id
+          ? product.productSizes.find((s) => s.id === item.size.id)
+          : product.productSizes.find(
+              (s) =>
+                s.name.trim().toLowerCase() ===
+                item.size?.name?.trim().toLowerCase(),
+            );
+        if (!dbSize || !dbSize.isAvailable) {
+          throw new BadRequestException(
+            `Size ${item.size?.id ?? item.size?.name} of product ${product.id} is not available`,
+          );
+        }
+        size = {
+          id: dbSize.id,
+          name: dbSize.name,
+          sku: dbSize.sku ?? undefined,
+        };
+      } else {
+        if (item.size?.id) {
+          throw new BadRequestException(
+            `Product ${product.id} has no size ${item.size.id}`,
+          );
+        }
+        // No size SKU from the browser: KeyCRM matches products by SKU.
+        size = {
+          id: undefined,
+          name: item.size?.name?.slice(0, 50) || "base",
+        };
+      }
+
+      return {
+        ...item,
+        name: product.name,
+        alias: product.alias,
+        sku: product.sku ?? undefined,
+        image: product.images[0]?.url,
+        price: product.price,
+        discount: product.discount,
+        size,
+      };
+    });
   }
 
   private async getProductsWithPartners(

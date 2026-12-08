@@ -5,7 +5,6 @@ import {
   IsNotEmpty,
   IsNumber,
   Min,
-  IsUrl,
   IsOptional,
   ValidateNested,
   ArrayNotEmpty,
@@ -13,6 +12,7 @@ import {
   IsEnum,
   IsDefined,
   IsBoolean,
+  IsInt,
 } from "class-validator";
 import { IsCUID } from "../../validations/is-cuid.validation";
 import { MarketingDto } from "../../dto/marketing.dto";
@@ -47,13 +47,9 @@ class CreateOrderProductSizeDto {
   @IsNotEmpty()
   name: string;
 
-  @ApiProperty({
-    description: "Size ID",
-    example: "clhlw1mlq0000ksvm3gfy3eur",
-    required: false,
-  })
+  // Deprecated: ignored, the server takes the size SKU from the database.
+  @ApiProperty({ required: false, deprecated: true })
   @IsString()
-  @IsNotEmpty()
   @IsOptional()
   sku?: string;
 }
@@ -70,9 +66,10 @@ class CreateOrderProductDto {
   })
   productId: string;
 
-  @ApiProperty({ description: "Product name", example: "T-Shirt" })
+  // Deprecated: ignored, the server takes the name from the database.
+  @ApiProperty({ required: false, deprecated: true })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   name: string;
 
   @ApiProperty({ type: CreateOrderProductSizeDto })
@@ -81,38 +78,36 @@ class CreateOrderProductDto {
   @IsDefined({ message: "size must be provided" })
   size: CreateOrderProductSizeDto;
 
-  @ApiProperty({ description: "Product price", example: 29.99 })
+  // Deprecated: price, discount, alias and image are ignored. The server
+  // always takes them from the database, so the browser cannot change prices.
+  // They stay accepted until every storefront stops sending them.
+  @ApiProperty({ required: false, deprecated: true })
+  @IsOptional()
   @IsNumber()
-  @Min(0)
   price: number;
 
-  @ApiProperty({ description: "Product discount", example: 0 })
+  @ApiProperty({ required: false, deprecated: true })
+  @IsOptional()
   @IsNumber()
-  @Min(0)
   discount: number;
 
-  @ApiProperty({ description: "Product alias", example: "black-tshirt" })
+  @ApiProperty({ required: false, deprecated: true })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   alias: string;
 
-  @ApiProperty({
-    description: "Product image URL",
-    example: "https://example.com/image.jpg",
-  })
-  @IsUrl()
+  @ApiProperty({ required: false, deprecated: true })
+  @IsOptional()
+  @IsString()
   image: string;
 
   @ApiProperty({ description: "Product quantity", example: 1 })
-  @IsNumber()
+  @IsInt()
   @Min(1)
   quantity: number;
 
-  @ApiProperty({
-    description: "Product SKU",
-    required: false,
-    example: "SKU123",
-  })
+  // Deprecated: ignored, the server takes the SKU from the database.
+  @ApiProperty({ required: false, deprecated: true })
   @IsOptional()
   @IsString()
   sku?: string;
